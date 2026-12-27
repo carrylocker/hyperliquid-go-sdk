@@ -46,3 +46,25 @@ type L2Level struct {
 	Size  decimal.Decimal `json:"sz"`
 	Count uint32          `json:"n"`
 }
+
+// FundingHistory represents a single settled hourly funding rate payout for a perp coin.
+type FundingHistory struct {
+	Coin        string          `json:"coin"`
+	FundingRate decimal.Decimal `json:"fundingRate"`
+	Premium     decimal.Decimal `json:"premium"`
+	Time        int64           `json:"time"` // Unix timestamp in milliseconds
+}
+
+// BorrowLendReserveState represents a protocol-wide Portfolio Margin / borrow-lend reserve state.
+type BorrowLendReserveState struct {
+	Token            int             `json:"token"`
+	TokenName        string          `json:"tokenName,omitempty"`
+	BorrowYearlyRate decimal.Decimal `json:"borrowYearlyRate"`
+	SupplyYearlyRate decimal.Decimal `json:"supplyYearlyRate"`
+	Balance          decimal.Decimal `json:"balance"`
+	Utilization      decimal.Decimal `json:"utilization"`
+	OraclePrice      decimal.Decimal `json:"oraclePx"`
+	LTV              decimal.Decimal `json:"ltv"`
+	TotalSupplied    decimal.Decimal `json:"totalSupplied"`
+	TotalBorrowed    decimal.Decimal `json:"totalBorrowed"`
+}

@@ -42,11 +42,11 @@ func nextNonce() uint64 {
 // Exchange is a signed Hyperliquid client for trading actions on POST /exchange.
 // It uses an underlying Info client to resolve perp/spot asset IDs and tick/lot precision.
 type Exchange struct {
-	info            *Info
-	signer          Signer
-	isMainnet       bool
-	vaultAddress    *string
-	vaultAddrBytes  []byte
+	info           *Info
+	signer         Signer
+	isMainnet      bool
+	vaultAddress   *string
+	vaultAddrBytes []byte
 }
 
 // NewExchange creates a signed Exchange client.

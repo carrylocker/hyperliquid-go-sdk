@@ -33,9 +33,10 @@ type Info struct {
 	wsReconnect    bool
 	wsPingInterval time.Duration
 
-	mu          sync.RWMutex
-	nameToCoin  map[string]string
-	coinToAsset map[string]assetEntry
+	mu               sync.RWMutex
+	nameToCoin       map[string]string
+	coinToAsset      map[string]assetEntry
+	tokenIndexToName map[int]string
 
 	wsMu sync.Mutex
 	ws   *wsManager
@@ -74,13 +75,14 @@ func NewInfo(ctx context.Context, opts ...InfoOption) (*Info, error) {
 	}
 
 	info := &Info{
-		baseURL:        baseURL,
-		wsURL:          wsURL,
-		httpClient:     httpClient,
-		wsReconnect:    cfg.wsReconnect,
-		wsPingInterval: wsPingInterval,
-		nameToCoin:     make(map[string]string),
-		coinToAsset:    make(map[string]assetEntry),
+		baseURL:          baseURL,
+		wsURL:            wsURL,
+		httpClient:       httpClient,
+		wsReconnect:      cfg.wsReconnect,
+		wsPingInterval:   wsPingInterval,
+		nameToCoin:       make(map[string]string),
+		coinToAsset:      make(map[string]assetEntry),
+		tokenIndexToName: make(map[int]string),
 	}
 
 	meta := cfg.meta
@@ -160,14 +162,74 @@ func (i *Info) AllMids(ctx context.Context) (map[string]decimal.Decimal, error) 
 	return mids, nil
 }
 
+// FundingHistory fetches settled hourly funding rate payouts for a perp coin
+// (POST /info type="fundingHistory"). Returns up to 500 records starting from startTime (unix ms).
+func (i *Info) FundingHistory(ctx context.Context, coin string, startTime int64, endTime *int64) ([]FundingHistory, error) {
+	resolvedCoin, err := i.resolveCoin(coin)
+	if err != nil {
+		return nil, err
+	}
+
+	var resp []FundingHistory
+	if err := i.postInfo(ctx, struct {
+		Type      string `json:"type"`
+		Coin      string `json:"coin"`
+		StartTime int64  `json:"startTime"`
+		EndTime   *int64 `json:"endTime,omitempty"`
+	}{
+		Type:      "fundingHistory",
+		Coin:      resolvedCoin,
+		StartTime: startTime,
+		EndTime:   endTime,
+	}, &resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// AllBorrowLendReserveStates fetches protocol-wide Portfolio Margin / borrow-lend reserve states
+// for all configured tokens (POST /info type="allBorrowLendReserveStates").
+func (i *Info) AllBorrowLendReserveStates(ctx context.Context) ([]BorrowLendReserveState, error) {
+	var rawPairs [][]json.RawMessage
+	if err := i.postInfo(ctx, struct {
+		Type string `json:"type"`
+	}{Type: "allBorrowLendReserveStates"}, &rawPairs); err != nil {
+		return nil, err
+	}
+
+	reserves := make([]BorrowLendReserveState, 0, len(rawPairs))
+	for idx, pair := range rawPairs {
+		if len(pair) != 2 {
+			return nil, fmt.Errorf("unexpected borrowLend reserve entry[%d] length %d", idx, len(pair))
+		}
+
+		var token int
+		if err := json.Unmarshal(pair[0], &token); err != nil {
+			return nil, fmt.Errorf("unmarshal reserve[%d] token index: %w", idx, err)
+		}
+
+		var state BorrowLendReserveState
+		if err := json.Unmarshal(pair[1], &state); err != nil {
+			return nil, fmt.Errorf("unmarshal reserve[%d] state: %w", idx, err)
+		}
+
+		state.Token = token
+		state.TokenName = i.resolveTokenName(token)
+		reserves = append(reserves, state)
+	}
+	return reserves, nil
+}
+
 func (i *Info) loadMetadata(meta *Meta, spotMeta *SpotMeta) {
 	nameToCoin := make(map[string]string)
 	coinToAsset := make(map[string]assetEntry)
+	tokenIndexToName := make(map[int]string)
 
 	if spotMeta != nil {
 		tokenByIndex := make(map[int]SpotToken, len(spotMeta.Tokens))
 		for _, tok := range spotMeta.Tokens {
 			tokenByIndex[tok.Index] = tok
+			tokenIndexToName[tok.Index] = tok.Name
 		}
 
 		for _, spot := range spotMeta.Universe {
@@ -212,7 +274,15 @@ func (i *Info) loadMetadata(meta *Meta, spotMeta *SpotMeta) {
 	i.mu.Lock()
 	i.nameToCoin = nameToCoin
 	i.coinToAsset = coinToAsset
+	i.tokenIndexToName = tokenIndexToName
 	i.mu.Unlock()
+}
+
+func (i *Info) resolveTokenName(tokenIndex int) string {
+	i.mu.RLock()
+	name := i.tokenIndexToName[tokenIndex]
+	i.mu.RUnlock()
+	return name
 }
 
 func (i *Info) resolveCoin(name string) (string, error) {
